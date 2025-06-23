@@ -1,0 +1,56 @@
+{
+  "invoice_date": "August 15, 2025",
+  "invoice_number": "20250815-042",
+
+  "client": {
+    "name": "Nebula Systems LLC",
+    "extra": "A Wyoming Limited-Liability Company"
+  },
+
+  "contractor": {
+    "name": "Orion Codecraft Solutions Ltd.",
+    "extra": "Registered in the United Kingdom"
+  },
+
+  "services": [
+    { "description": "Smart-Contract Architecture Review", "amount": 4500.00 },
+    { "description": "On-chain Security Audit",             "amount": 3200.00 },
+    { "description": "Gas-Efficiency Optimization",          "amount": 1300.00 }
+  ],
+
+  "payment_terms": "Payment due within 21 days of the invoice date. For questions, contact billing@orion-codecraft.example.",
+
+  "logo_path": "logo_example.png",
+
+  "wire_transfer": {
+    "owner_type": "Company",
+    "legal_name": "Orion Codecraft Solutions Ltd.",
+    "cnpj": "00.000.000/0000-00",   
+    "country": "United Kingdom",
+    "state": "England",
+    "street": "42 Comet Way",
+    "city": "Bristol",
+    "zip": "BS1 4AX",
+
+    "bank": {
+      "intermediary": {
+        "name": "GALACTIC TRUST BANK, N.A.",
+        "address": "1800 Nova Avenue, New York, NY 10011",
+        "swift": "GLTCUS33",
+        "routing": "026009593"
+      },
+      "final": {
+        "name": "POLARIS BANK PLC",
+        "address": "88 Aurora Street, London EC2R 8AH",
+        "swift": "POLAGB2L",
+        "account_number": "12345678"
+      },
+      "beneficiary": {
+        "name": "Orion Codecraft Solutions Ltd.",
+        "iban": "GB11 POLA 0000 1234 5678 90"
+      }
+    },
+
+    "settlement_text": "FX / CASH<br/>Institution code: 99999<br/>Location code: 1234 (Example City, XY)"
+  }
+}
