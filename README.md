@@ -40,8 +40,8 @@ reportlab>=4.0.5
 ## 🚀 Installation
 
 ```bash
-git clone https://github.com/marco-jardim/invoice-pdf-generator.git
-cd invoice-pdf-generator
+git clone https://github.com/marco-jardim/invoice-generator.git
+cd invoice-generator
 
 # (optional) create + activate a virtual environment
 python -m venv .venv

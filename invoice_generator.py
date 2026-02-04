@@ -30,8 +30,118 @@ from reportlab.platypus import (
 )
 
 # ─────────────────────────────────────────────────────────────────────────────
+# 0. DATA VALIDATION
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class InvoiceValidationError(Exception):
+    """Raised when invoice data is missing required fields."""
+
+    pass
+
+
+def validate_invoice_data(data: dict) -> None:
+    """
+    Validate that all required fields are present in the invoice data.
+
+    Raises:
+        InvoiceValidationError: If required fields are missing or invalid.
+    """
+    required_fields = [
+        "invoice_date",
+        "invoice_number",
+        "client",
+        "contractor",
+        "services",
+        "payment_terms",
+    ]
+
+    missing = [f for f in required_fields if f not in data]
+    if missing:
+        raise InvoiceValidationError(f"Missing required fields: {', '.join(missing)}")
+
+    # Validate client
+    if not isinstance(data.get("client"), dict):
+        raise InvoiceValidationError("'client' must be an object")
+    if "name" not in data["client"]:
+        raise InvoiceValidationError("'client.name' is required")
+
+    # Validate contractor
+    if not isinstance(data.get("contractor"), dict):
+        raise InvoiceValidationError("'contractor' must be an object")
+    if "name" not in data["contractor"]:
+        raise InvoiceValidationError("'contractor.name' is required")
+
+    # Validate services
+    if not isinstance(data.get("services"), list) or len(data["services"]) == 0:
+        raise InvoiceValidationError("'services' must be a non-empty array")
+
+    for i, service in enumerate(data["services"]):
+        if not isinstance(service, dict):
+            raise InvoiceValidationError(f"services[{i}] must be an object")
+        if "description" not in service:
+            raise InvoiceValidationError(f"services[{i}].description is required")
+        if "amount" not in service:
+            raise InvoiceValidationError(f"services[{i}].amount is required")
+        if not isinstance(service["amount"], (int, float)):
+            raise InvoiceValidationError(f"services[{i}].amount must be a number")
+
+    # Validate wire_transfer if present
+    wt = data.get("wire_transfer")
+    if wt:
+        wt_required = [
+            "owner_type",
+            "legal_name",
+            "street",
+            "city",
+            "state",
+            "zip",
+            "country",
+            "cnpj",
+            "bank",
+        ]
+        wt_missing = [f for f in wt_required if f not in wt]
+        if wt_missing:
+            raise InvoiceValidationError(
+                f"wire_transfer missing fields: {', '.join(wt_missing)}"
+            )
+
+        bank = wt.get("bank", {})
+        if (
+            "intermediary" not in bank
+            or "final" not in bank
+            or "beneficiary" not in bank
+        ):
+            raise InvoiceValidationError(
+                "wire_transfer.bank must have 'intermediary', 'final', and 'beneficiary'"
+            )
+
+        # Validate intermediary
+        intermediary = bank.get("intermediary", {})
+        if not all(k in intermediary for k in ["name", "swift", "routing"]):
+            raise InvoiceValidationError(
+                "wire_transfer.bank.intermediary must have 'name', 'swift', 'routing'"
+            )
+
+        # Validate final bank
+        final = bank.get("final", {})
+        if not all(k in final for k in ["name", "swift", "account_number"]):
+            raise InvoiceValidationError(
+                "wire_transfer.bank.final must have 'name', 'swift', 'account_number'"
+            )
+
+        # Validate beneficiary
+        beneficiary = bank.get("beneficiary", {})
+        if not all(k in beneficiary for k in ["name", "iban"]):
+            raise InvoiceValidationError(
+                "wire_transfer.bank.beneficiary must have 'name', 'iban'"
+            )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # 1. STYLE DEFINITIONS
 # ─────────────────────────────────────────────────────────────────────────────
+
 
 def build_styles():
     base = getSampleStyleSheet()
@@ -114,7 +224,22 @@ def P(text: str, style: ParagraphStyle) -> Paragraph:
 # 2. DOCUMENT CONSTRUCTION
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 def generate_invoice(data: dict, filename: str, page_size=A4) -> None:
+    """
+    Generate a PDF invoice from the provided data.
+
+    Args:
+        data: Invoice data dictionary (will be validated)
+        filename: Output PDF filename
+        page_size: Page size (A4 or letter)
+
+    Raises:
+        InvoiceValidationError: If data is missing required fields
+    """
+    # Validate data before processing
+    validate_invoice_data(data)
+
     styles = build_styles()
 
     doc = SimpleDocTemplate(
@@ -161,6 +286,9 @@ def generate_invoice(data: dict, filename: str, page_size=A4) -> None:
     )
 
     # ── Parties ─────────────────────────────────────────────────────────────
+    client_extra = data["client"].get("extra", "")
+    contractor_extra = data["contractor"].get("extra", "")
+
     story.extend(
         [
             Spacer(1, 6),
@@ -172,11 +300,11 @@ def generate_invoice(data: dict, filename: str, page_size=A4) -> None:
                     ],
                     [
                         P(
-                            f'{data["client"]["name"]}<br/>{data["client"]["extra"]}',
+                            f"{data['client']['name']}<br/>{client_extra}",
                             styles["value"],
                         ),
                         P(
-                            f'{data["contractor"]["name"]}<br/>{data["contractor"]["extra"]}',
+                            f"{data['contractor']['name']}<br/>{contractor_extra}",
                             styles["value"],
                         ),
                     ],
@@ -188,6 +316,12 @@ def generate_invoice(data: dict, filename: str, page_size=A4) -> None:
     )
 
     # ── Line items ──────────────────────────────────────────────────────────
+    # Get currency from data, default to USD
+    currency = data.get("currency", "USD")
+    currency_symbol = {"USD": "$", "EUR": "€", "GBP": "£", "BRL": "R$"}.get(
+        currency, currency + " "
+    )
+
     story.extend(
         [
             Spacer(1, 12),
@@ -195,13 +329,13 @@ def generate_invoice(data: dict, filename: str, page_size=A4) -> None:
                 [
                     [
                         P("Description", styles["table_header"]),
-                        P("Amount (USD)", styles["table_header"]),
+                        P(f"Amount ({currency})", styles["table_header"]),
                     ]
                 ]
                 + [
                     [
                         P(s["description"], styles["table_cell"]),
-                        P(f'${s["amount"]:,.2f}', styles["table_cell"]),
+                        P(f"{currency_symbol}{s['amount']:,.2f}", styles["table_cell"]),
                     ]
                     for s in data["services"]
                 ],
@@ -223,7 +357,12 @@ def generate_invoice(data: dict, filename: str, page_size=A4) -> None:
         [
             Spacer(1, 6),
             Table(
-                [[P("Total Due:", styles["total"]), P(f'${total:,.2f}', styles["total"])]],
+                [
+                    [
+                        P("Total Due:", styles["total"]),
+                        P(f"{currency_symbol}{total:,.2f}", styles["total"]),
+                    ]
+                ],
                 colWidths=[110 * mm, 60 * mm],
                 style=[
                     ("ALIGN", (1, 0), (1, 0), "RIGHT"),
@@ -240,36 +379,41 @@ def generate_invoice(data: dict, filename: str, page_size=A4) -> None:
     # ── Banking block ───────────────────────────────────────────────────────
     wt = data.get("wire_transfer")
     if wt:
-        story.extend([
-            Spacer(1, 12),
-            P("Wire-Transfer / SWIFT Instructions", styles["heading"]),
-        ])
+        story.extend(
+            [
+                Spacer(1, 12),
+                P("Wire-Transfer / SWIFT Instructions", styles["heading"]),
+            ]
+        )
 
         bank_rows = [
             ("Owner Type:", wt["owner_type"]),
             ("Legal Business Name:", wt["legal_name"]),
             (
                 "Address:",
-                f'{wt["street"]}, {wt["city"]} – {wt["state"]}, {wt["zip"]}, {wt["country"]}',
+                f"{wt['street']}, {wt['city']} – {wt['state']}, {wt['zip']}, {wt['country']}",
             ),
             (
                 "FIELD 56A – Intermediary Bank:",
-                f'{wt["bank"]["intermediary"]["name"]}<br/>SWIFT {wt["bank"]["intermediary"]["swift"]}<br/>ABA {wt["bank"]["intermediary"]["routing"]}',
+                f"{wt['bank']['intermediary']['name']}<br/>SWIFT {wt['bank']['intermediary']['swift']}<br/>ABA {wt['bank']['intermediary']['routing']}",
             ),
             (
                 "FIELD 57A – Final Bank:",
-                f'{wt["bank"]["final"]["name"]}<br/>SWIFT {wt["bank"]["final"]["swift"]}<br/>Acct# {wt["bank"]["final"]["account_number"]}',
+                f"{wt['bank']['final']['name']}<br/>SWIFT {wt['bank']['final']['swift']}<br/>Acct# {wt['bank']['final']['account_number']}",
             ),
             (
                 "FIELD 59 – Beneficiary / IBAN:",
-                f'{wt["bank"]["beneficiary"]["name"]}<br/>IBAN {wt["bank"]["beneficiary"]["iban"]}',
+                f"{wt['bank']['beneficiary']['name']}<br/>IBAN {wt['bank']['beneficiary']['iban']}",
             ),
             ("FIELD 70 – Reference (CNPJ):", wt["cnpj"]),
         ]
 
         story.append(
             Table(
-                [[P(lbl, styles["label"]), P(val, styles["value"])] for lbl, val in bank_rows],
+                [
+                    [P(lbl, styles["label"]), P(val, styles["value"])]
+                    for lbl, val in bank_rows
+                ],
                 colWidths=[60 * mm, doc.width - 60 * mm],
                 style=[
                     ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -298,7 +442,9 @@ def generate_invoice(data: dict, filename: str, page_size=A4) -> None:
 if __name__ == "__main__":
     json_path = sys.argv[1] if len(sys.argv) > 1 else "example.json"
     out_arg = (
-        sys.argv[2] if len(sys.argv) > 2 else f"invoice_{datetime.now():%Y%m%d_%H%M%S}.pdf"
+        sys.argv[2]
+        if len(sys.argv) > 2
+        else f"invoice_{datetime.now():%Y%m%d_%H%M%S}.pdf"
     )
 
     if not os.path.isfile(json_path):
@@ -308,9 +454,14 @@ if __name__ == "__main__":
     output_pdf = os.path.join("invoices", os.path.basename(out_arg))
 
     with open(json_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+        try:
+            data = json.load(f)
+        except json.JSONDecodeError as e:
+            sys.exit(f"Invalid JSON in {json_path}: {e}")
 
-    page_sz = letter if data.get("page_size", "A4").lower() == "letter" else A4
-
-    generate_invoice(data, output_pdf, page_size=page_sz)
-    print("Invoice generated ➜", output_pdf)
+    try:
+        page_sz = letter if data.get("page_size", "A4").lower() == "letter" else A4
+        generate_invoice(data, output_pdf, page_size=page_sz)
+        print("Invoice generated ➜", output_pdf)
+    except InvoiceValidationError as e:
+        sys.exit(f"Validation error: {e}")
